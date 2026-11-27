@@ -4,6 +4,8 @@ name: Build brush-js for the WeLoveMala site
 # Result: an artifact called brush-js-web with the .js and .wasm files the site loads.
 on:
   workflow_dispatch:
+  push:
+    branches: [site-embed]
 
 jobs:
   build:
