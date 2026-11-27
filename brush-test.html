@@ -25,15 +25,16 @@
 <div class="row"><label for="splats">Max splats</label><input id="splats" type="number" value="300000" min="10000" step="10000"></div>
 <div class="row"><label for="res">Max image size</label><input id="res" type="number" value="800" min="256" step="64"></div>
 <div class="row"><label><input id="worker" type="checkbox"> Run in a background worker (experimental)</label></div>
+<div class="row"><label><input id="anim" type="checkbox"> Keep a small animation running (test)</label></div>
 <div class="row"><button id="go" disabled>Start training</button></div>
 <div class="row"><progress id="bar" value="0" max="1"></progress><div id="status">Pick the zip to begin.</div></div>
 <div class="row"><a id="dl" style="display:none;color:#8fb0ff">Download the .ply</a></div>
 <pre id="log"></pre>
 
 <script type="module">
-import { runTraining } from './pipeline.js';
+import { runTraining } from './pipeline.js?v=5';
 
-const VERSION = 'v4';
+const VERSION = 'v5';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VERSION;
 const logEl = $('log');
@@ -67,7 +68,7 @@ function onProgress(p, steps) {
 
 function runInWorker(args) {
   return new Promise((resolve, reject) => {
-    const w = new Worker('./brush-worker.js', { type: 'module' });
+    const w = new Worker('./brush-worker.js?v=5', { type: 'module' });
     w.onmessage = (ev) => {
       const d = ev.data;
       if (d.type === 'log') log('[worker] ' + d.m);
@@ -85,7 +86,17 @@ $('go').onclick = async () => {
   const steps = Number($('steps').value), splats = Number($('splats').value), res = Number($('res').value);
   const useWorker = $('worker').checked;
   hiddenMs = 0; hiddenSince = document.hidden ? performance.now() : null;
-  log(`page ${VERSION}; ${useWorker ? 'worker' : 'main thread'}; ${steps} steps, ${splats} splats, ${res}px`);
+  let animStop = false, animCanvas = null;
+  if ($('anim').checked) {
+    animCanvas = document.createElement('canvas'); animCanvas.width = animCanvas.height = 96;
+    animCanvas.style.cssText = 'position:fixed;right:12px;bottom:12px;border-radius:8px;background:#000';
+    document.body.appendChild(animCanvas);
+    const g = animCanvas.getContext('2d'); let t = 0;
+    const tick = () => { if (animStop) return; t += 0.05; g.fillStyle = '#000'; g.fillRect(0, 0, 96, 96);
+      g.fillStyle = '#4f86ff'; g.fillRect(40 + 30 * Math.sin(t), 40 + 30 * Math.cos(t), 16, 16); requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }
+  log(`page ${VERSION}; ${useWorker ? 'worker' : 'main thread'}; animation ${$('anim').checked ? 'on' : 'off'}; ${steps} steps, ${splats} splats, ${res}px`);
   try {
     try { if (navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (_) {}
     setStatus('Reading the zip and starting ...');
@@ -102,6 +113,7 @@ $('go').onclick = async () => {
   } catch (e) {
     console.error(e); log('ERROR: ' + (e && e.message ? e.message : e)); setStatus('Something went wrong, see the log below.');
   } finally {
+    animStop = true; if (animCanvas) animCanvas.remove();
     $('go').disabled = false;
   }
 };

@@ -1,5 +1,5 @@
 // Same job as pipeline.js, but running off the page's main thread.
-import { runTraining } from './pipeline.js';
+import { runTraining } from './pipeline.js?v=5';
 self.onmessage = async (ev) => {
   const { zipBytes, steps, splats, res } = ev.data;
   try {
