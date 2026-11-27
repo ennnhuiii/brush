@@ -26,16 +26,16 @@
 <div class="row"><label for="res">Max image size</label><input id="res" type="number" value="800" min="256" step="64"></div>
 <div class="row"><label><input id="worker" type="checkbox"> Run in a background worker (experimental)</label></div>
 <div class="row"><label><input id="hp" type="checkbox"> Ask for the high-performance GPU (test)</label></div>
-<div class="row"><label><input id="anim" type="checkbox"> Keep a small animation running (test)</label></div>
+<div class="row"><label><input id="anim" type="checkbox"> Keep a small animation running on the GPU, shared with Brush (test)</label></div>
 <div class="row"><button id="go" disabled>Start training</button></div>
 <div class="row"><progress id="bar" value="0" max="1"></progress><div id="status">Pick the zip to begin.</div></div>
 <div class="row"><a id="dl" style="display:none;color:#8fb0ff">Download the .ply</a></div>
 <pre id="log"></pre>
 
 <script type="module">
-import { runTraining } from './pipeline.js?v=6';
+import { runTraining } from './pipeline.js?v=7';
 
-const VERSION = 'v6';
+const VERSION = 'v7';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VERSION;
 const logEl = $('log');
@@ -77,7 +77,7 @@ function onProgress(p, steps) {
 
 function runInWorker(args) {
   return new Promise((resolve, reject) => {
-    const w = new Worker('./brush-worker.js?v=6', { type: 'module' });
+    const w = new Worker('./brush-worker.js?v=7', { type: 'module' });
     w.onmessage = (ev) => {
       const d = ev.data;
       if (d.type === 'log') log('[worker] ' + d.m);
@@ -95,15 +95,28 @@ $('go').onclick = async () => {
   const steps = Number($('steps').value), splats = Number($('splats').value), res = Number($('res').value);
   const useWorker = $('worker').checked;
   hiddenMs = 0; hiddenSince = document.hidden ? performance.now() : null;
-  let animStop = false, animCanvas = null;
+  let animStop = false, animCanvas = null, gpu = null;
   if ($('anim').checked) {
-    animCanvas = document.createElement('canvas'); animCanvas.width = animCanvas.height = 96;
-    animCanvas.style.cssText = 'position:fixed;right:12px;bottom:12px;border-radius:8px;background:#000';
-    document.body.appendChild(animCanvas);
-    const g = animCanvas.getContext('2d'); let t = 0;
-    const tick = () => { if (animStop) return; t += 0.05; g.fillStyle = '#000'; g.fillRect(0, 0, 96, 96);
-      g.fillStyle = '#4f86ff'; g.fillRect(40 + 30 * Math.sin(t), 40 + 30 * Math.cos(t), 16, 16); requestAnimationFrame(tick); };
-    requestAnimationFrame(tick);
+    try {
+      const adapter = await navigator.gpu.requestAdapter();
+      const limits = {}; for (const k in adapter.limits) limits[k] = adapter.limits[k];
+      const device = await adapter.requestDevice({ requiredFeatures: [...adapter.features], requiredLimits: limits });
+      animCanvas = document.createElement('canvas'); animCanvas.width = animCanvas.height = 96;
+      animCanvas.style.cssText = 'position:fixed;right:12px;bottom:12px;border-radius:8px;background:#000';
+      document.body.appendChild(animCanvas);
+      const ctx = animCanvas.getContext('webgpu'); const format = navigator.gpu.getPreferredCanvasFormat();
+      ctx.configure({ device, format, alphaMode: 'opaque' });
+      let t = 0;
+      const tick = () => {
+        if (animStop) return; t += 0.03;
+        const enc = device.createCommandEncoder();
+        const pass = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(),
+          clearValue: { r: 0.15 + 0.1 * Math.sin(t), g: 0.3, b: 0.8 + 0.2 * Math.cos(t), a: 1 }, loadOp: 'clear', storeOp: 'store' }] });
+        pass.end(); device.queue.submit([enc.finish()]); requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      gpu = { adapter, device };
+    } catch (e) { log('could not start the GPU animation: ' + e); }
   }
   log(`page ${VERSION}; ${useWorker ? 'worker' : 'main thread'}; animation ${$('anim').checked ? 'on' : 'off'}; ${steps} steps, ${splats} splats, ${res}px`);
   try {
@@ -111,7 +124,7 @@ $('go').onclick = async () => {
     setStatus('Reading the zip and starting ...');
     const zipBytes = new Uint8Array(await $('zip').files[0].arrayBuffer());
     log(`zip: ${$('zip').files[0].name}, ${($('zip').files[0].size / 1048576).toFixed(1)} MB`);
-    const args = { zipBytes, steps, splats, res, highPerf: $('hp').checked, onLog: log, onProgress: (p) => onProgress(p, steps) };
+    const args = { zipBytes, steps, splats, res, highPerf: $('hp').checked, gpu, onLog: log, onProgress: (p) => onProgress(p, steps) };
     const out = useWorker ? await runInWorker(args) : await runTraining(args);
     log(`training finished: ${out.done} steps in ${(out.wallMs / 1000).toFixed(0)} s ` +
         `(Brush's own clock ${(out.brushMs / 1000).toFixed(0)} s; tab hidden for ${hiddenSeconds().toFixed(0)} s)`);

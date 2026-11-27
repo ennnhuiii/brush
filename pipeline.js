@@ -20,13 +20,16 @@ async function writeFile(root, path, bytes) {
 
 const describe = (a) => { const i = a.info || {}; return `${i.vendor || '?'} / ${i.architecture || '?'} / ${i.device || ''} ${i.description || ''}`.trim(); };
 
-export async function runTraining({ zipBytes, steps, splats, res, onLog, onProgress, highPerf }) {
+export async function runTraining({ zipBytes, steps, splats, res, onLog, onProgress, highPerf, gpu }) {
   let opfs = null, jobName = null;
   try {
     const t0 = performance.now();
     await init();
     const app = new BrushApp();
-    if (highPerf) {
+    if (gpu) {
+      app.initExisting(gpu.adapter, gpu.device, gpu.device.queue);
+      onLog('Brush is sharing the page\'s own GPU device: ' + describe(gpu.adapter));
+    } else if (highPerf) {
       const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
       if (!adapter) throw new Error('no high-performance GPU adapter available');
       const limits = {}; for (const k in adapter.limits) limits[k] = adapter.limits[k];
