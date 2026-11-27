@@ -62,6 +62,7 @@ jobs:
           git checkout --orphan built-site
           git rm -rf . -q
           cp /tmp/out/* .
-          git add .
+          git add brush_js.js brush_js_bg.wasm brush_js.d.ts brush_js_bg.wasm.d.ts
+          ls -la
           git commit -q -m "Built brush-js from ${GITHUB_SHA}"
           git push -f origin built-site
