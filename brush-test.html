@@ -57,11 +57,20 @@ async function writeFile(root, path, bytes) {
   await w.close();
 }
 
+let hiddenMs = 0, hiddenSince = document.hidden ? performance.now() : null;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenSince = performance.now();
+  else if (hiddenSince != null) { hiddenMs += performance.now() - hiddenSince; hiddenSince = null; }
+});
+const hiddenSeconds = () => (hiddenMs + (hiddenSince != null ? performance.now() - hiddenSince : 0)) / 1000;
+
 $('go').onclick = async () => {
   $('go').disabled = true; $('dl').style.display = 'none'; logEl.textContent = '';
   const steps = Number($('steps').value), splats = Number($('splats').value), res = Number($('res').value);
   let jobName = null, opfs = null;
   try {
+    hiddenMs = 0; hiddenSince = document.hidden ? performance.now() : null;
+    try { if (navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (_) {}
     setStatus('Loading Brush ...'); const t0 = performance.now();
     await init();
     const app = new BrushApp();
@@ -84,22 +93,27 @@ $('go').onclick = async () => {
 
     const training = app.startTrainingFromDirectory(dir, async (cfg) => cfg);
     const tStart = performance.now();
-    let done = 0, splatCount = 0;
+    let done = 0, splatCount = 0, brushMs = 0;
     for (;;) {
       const msgs = await training.trainSteps(10);
       if (!msgs.length) break;
       for (const m of msgs) {
         if (m.iter != null) done = Math.max(done, m.iter);
         if (m.numSplats != null) splatCount = m.numSplats;
+        if (m.elapsedMs != null) brushMs = m.elapsedMs;
         if (m.text) log('warning: ' + m.text);
         if (m.trainViews != null) log(`dataset loaded: ${m.trainViews} training photos`);
         m.free();
       }
       $('bar').value = Math.min(1, done / steps);
       const sec = (performance.now() - tStart) / 1000;
-      setStatus(`Step ${done} of ${steps}, ${splatCount.toLocaleString()} splats, ${Math.round(sec)} s`);
+      setStatus(`Step ${done} of ${steps}, ${splatCount.toLocaleString()} splats, ${Math.round(sec)} s` +
+        (document.hidden ? '  (tab is in the background: it runs slower, keep it visible)' : ''));
+      // Do not wait for the stream to close: the splats after the last step are the final model.
+      if (done >= steps) break;
     }
-    log(`training finished: ${done} steps in ${((performance.now() - tStart) / 1000).toFixed(0)} s`);
+    log(`training finished: ${done} steps in ${((performance.now() - tStart) / 1000).toFixed(0)} s ` +
+        `(Brush's own training clock: ${(brushMs / 1000).toFixed(0)} s; this tab was in the background for ${hiddenSeconds().toFixed(0)} s)`);
 
     setStatus('Saving the .ply ...');
     const snap = training.currentSplats();
