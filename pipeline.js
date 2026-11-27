@@ -42,8 +42,11 @@ export async function runTraining({ zipBytes, steps, splats, res, onLog, onProgr
     const training = app.startTrainingFromDirectory(dir, async (cfg) => cfg);
     const tStart = performance.now();
     let done = 0, splatCount = 0, brushMs = 0;
+    const stepTimes = [];
     for (;;) {
-      const msgs = await training.trainSteps(10);
+      const tCall = performance.now();
+      const msgs = await training.trainSteps(1);
+      stepTimes.push(performance.now() - tCall);
       if (!msgs.length) break;
       for (const m of msgs) {
         if (m.iter != null) done = Math.max(done, m.iter);
@@ -53,7 +56,9 @@ export async function runTraining({ zipBytes, steps, splats, res, onLog, onProgr
         if (m.trainViews != null) onLog(`dataset loaded: ${m.trainViews} training photos`);
         m.free();
       }
-      onProgress({ done, splatCount, brushMs, wallMs: performance.now() - tStart });
+      const win = stepTimes.slice(-50).sort((a, b) => a - b);
+      onProgress({ done, splatCount, brushMs, wallMs: performance.now() - tStart,
+                   medMs: win[Math.floor(win.length / 2)] || 0, maxMs: win[win.length - 1] || 0 });
       // Do not wait for the stream to close: the splats after the last step are the final model.
       if (done >= steps) break;
     }

@@ -33,7 +33,7 @@
 <script type="module">
 import { runTraining } from './pipeline.js';
 
-const VERSION = 'v3';
+const VERSION = 'v4';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VERSION;
 const logEl = $('log');
@@ -60,7 +60,8 @@ function onProgress(p, steps) {
   if (p.done - lastLogged >= 50 || p.done >= steps) {
     lastLogged = p.done;
     log(`step ${p.done}: wall ${(p.wallMs / 1000).toFixed(1)} s, Brush clock ${(p.brushMs / 1000).toFixed(1)} s, ` +
-        `tab ${document.visibilityState}, focus ${document.hasFocus()}, hidden so far ${hiddenSeconds().toFixed(0)} s`);
+        `typical step ${Math.round(p.medMs)} ms, slowest ${Math.round(p.maxMs)} ms, ` +
+        `tab ${document.visibilityState}, hidden so far ${hiddenSeconds().toFixed(0)} s`);
   }
 }
 
