@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Brush in-page test</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; background: #0f1623; color: #e6ebf5; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+  button { font: inherit; padding: .6rem 1.1rem; border-radius: 8px; border: 0; background: #2f5bd8; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  progress { width: 100%; height: 18px; }
+  pre { background: #0a0f19; padding: .8rem; border-radius: 8px; max-height: 320px; overflow: auto; white-space: pre-wrap; }
+  .row { margin: 1rem 0; }
+  label { display: inline-block; min-width: 9rem; }
+  input[type=number] { width: 7rem; }
+</style>
+</head>
+<body>
+<h1>Brush in-page test</h1>
+<p>Trains a 3D model from a dataset zip (an <code>images</code> folder and a <code>sparse/0</code> folder) inside this page, then saves the <code>.ply</code>. Chrome or Edge only. Keep this tab open while it runs.</p>
+
+<div class="row"><input id="zip" type="file" accept=".zip"></div>
+<div class="row"><label for="steps">Training steps</label><input id="steps" type="number" value="3000" min="100" step="100"></div>
+<div class="row"><label for="splats">Max splats</label><input id="splats" type="number" value="300000" min="10000" step="10000"></div>
+<div class="row"><label for="res">Max image size</label><input id="res" type="number" value="800" min="256" step="64"></div>
+<div class="row"><button id="go" disabled>Start training</button></div>
+<div class="row"><progress id="bar" value="0" max="1"></progress><div id="status">Pick the zip to begin.</div></div>
+<div class="row"><a id="dl" style="display:none;color:#8fb0ff">Download the .ply</a></div>
+<pre id="log"></pre>
+
+<script type="module">
+import init, { BrushApp } from './brush_js.js';
+import { unzipSync } from './fflate.mjs';
+
+const $ = (id) => document.getElementById(id);
+const logEl = $('log');
+const log = (m) => { logEl.textContent += m + '\n'; logEl.scrollTop = logEl.scrollHeight; console.log(m); };
+const setStatus = (m) => { $('status').textContent = m; };
+
+if (!('gpu' in navigator)) { setStatus('This browser has no WebGPU. Use Chrome or Edge.'); }
+if (!navigator.storage || !navigator.storage.getDirectory) { setStatus('This browser has no private file storage (OPFS).'); }
+
+$('zip').onchange = () => { $('go').disabled = !$('zip').files.length; };
+
+async function dirFor(root, parts) {
+  let d = root;
+  for (const p of parts) d = await d.getDirectoryHandle(p, { create: true });
+  return d;
+}
+async function writeFile(root, path, bytes) {
+  const parts = path.split('/').filter(Boolean);
+  const name = parts.pop();
+  const d = await dirFor(root, parts);
+  const fh = await d.getFileHandle(name, { create: true });
+  const w = await fh.createWritable();
+  await w.write(bytes);
+  await w.close();
+}
+
+$('go').onclick = async () => {
+  $('go').disabled = true; $('dl').style.display = 'none'; logEl.textContent = '';
+  const steps = Number($('steps').value), splats = Number($('splats').value), res = Number($('res').value);
+  let jobName = null, opfs = null;
+  try {
+    setStatus('Loading Brush ...'); const t0 = performance.now();
+    await init();
+    const app = new BrushApp();
+    await app.init();
+    log(`Brush ready (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
+
+    setStatus('Reading the zip ...');
+    const files = unzipSync(new Uint8Array(await $('zip').files[0].arrayBuffer()));
+    const names = Object.keys(files).filter((n) => !n.endsWith('/'));
+    log(`zip has ${names.length} files`);
+
+    opfs = await navigator.storage.getDirectory();
+    jobName = 'job-' + Date.now();
+    const dir = await opfs.getDirectoryHandle(jobName, { create: true });
+    setStatus('Copying files into private browser storage ...');
+    for (const n of names) await writeFile(dir, n, files[n]);
+    await writeFile(dir, 'args.txt', new TextEncoder().encode(
+      `--total-train-iters ${steps} --max-splats ${splats} --max-resolution ${res}`));
+    log('files copied, starting training');
+
+    const training = app.startTrainingFromDirectory(dir, async (cfg) => cfg);
+    const tStart = performance.now();
+    let done = 0, splatCount = 0;
+    for (;;) {
+      const msgs = await training.trainSteps(10);
+      if (!msgs.length) break;
+      for (const m of msgs) {
+        if (m.iter != null) done = Math.max(done, m.iter);
+        if (m.numSplats != null) splatCount = m.numSplats;
+        if (m.text) log('warning: ' + m.text);
+        if (m.trainViews != null) log(`dataset loaded: ${m.trainViews} training photos`);
+        m.free();
+      }
+      $('bar').value = Math.min(1, done / steps);
+      const sec = (performance.now() - tStart) / 1000;
+      setStatus(`Step ${done} of ${steps}, ${splatCount.toLocaleString()} splats, ${Math.round(sec)} s`);
+    }
+    log(`training finished: ${done} steps in ${((performance.now() - tStart) / 1000).toFixed(0)} s`);
+
+    setStatus('Saving the .ply ...');
+    const snap = training.currentSplats();
+    if (!snap) throw new Error('no splats were produced');
+    const ply = await snap.toPly();
+    log(`.ply is ${(ply.length / 1048576).toFixed(1)} MB, ${snap.numSplats.toLocaleString()} splats`);
+    const url = URL.createObjectURL(new Blob([ply], { type: 'application/octet-stream' }));
+    const a = $('dl'); a.href = url; a.download = 'brush-in-page.ply'; a.textContent = `Download the .ply (${(ply.length / 1048576).toFixed(1)} MB)`; a.style.display = '';
+    setStatus('Done.'); $('bar').value = 1;
+    snap.free(); training.free();
+  } catch (e) {
+    console.error(e); log('ERROR: ' + (e && e.message ? e.message : e)); setStatus('Something went wrong, see the log below.');
+  } finally {
+    try { if (opfs && jobName) await opfs.removeEntry(jobName, { recursive: true }); } catch (_) {}
+    $('go').disabled = false;
+  }
+};
+</script>
+</body>
+</html>
