@@ -25,6 +25,7 @@
 <div class="row"><label for="splats">Max splats</label><input id="splats" type="number" value="300000" min="10000" step="10000"></div>
 <div class="row"><label for="res">Max image size</label><input id="res" type="number" value="800" min="256" step="64"></div>
 <div class="row"><label><input id="worker" type="checkbox"> Run in a background worker (experimental)</label></div>
+<div class="row"><label><input id="hp" type="checkbox"> Ask for the high-performance GPU (test)</label></div>
 <div class="row"><label><input id="anim" type="checkbox"> Keep a small animation running (test)</label></div>
 <div class="row"><button id="go" disabled>Start training</button></div>
 <div class="row"><progress id="bar" value="0" max="1"></progress><div id="status">Pick the zip to begin.</div></div>
@@ -32,9 +33,9 @@
 <pre id="log"></pre>
 
 <script type="module">
-import { runTraining } from './pipeline.js?v=5';
+import { runTraining } from './pipeline.js?v=6';
 
-const VERSION = 'v5';
+const VERSION = 'v6';
 const $ = (id) => document.getElementById(id);
 $('ver').textContent = VERSION;
 const logEl = $('log');
@@ -43,6 +44,14 @@ const setStatus = (m) => { $('status').textContent = m; };
 
 log(`page ${VERSION}; WebGPU: ${'gpu' in navigator}; OPFS: ${!!(navigator.storage && navigator.storage.getDirectory)}`);
 if (!('gpu' in navigator)) setStatus('This browser has no WebGPU. Use Chrome or Edge.');
+(async () => {
+  try {
+    const d = (a) => { if (!a) return 'none'; const i = a.info || {}; return `${i.vendor || '?'} / ${i.architecture || '?'} / ${i.device || ''} ${i.description || ''}`.trim(); };
+    log('GPU default        : ' + d(await navigator.gpu.requestAdapter()));
+    log('GPU low-power      : ' + d(await navigator.gpu.requestAdapter({ powerPreference: 'low-power' })));
+    log('GPU high-performance: ' + d(await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })));
+  } catch (e) { log('could not list GPUs: ' + e); }
+})();
 
 $('zip').onchange = () => { $('go').disabled = !$('zip').files.length; };
 
@@ -68,7 +77,7 @@ function onProgress(p, steps) {
 
 function runInWorker(args) {
   return new Promise((resolve, reject) => {
-    const w = new Worker('./brush-worker.js?v=5', { type: 'module' });
+    const w = new Worker('./brush-worker.js?v=6', { type: 'module' });
     w.onmessage = (ev) => {
       const d = ev.data;
       if (d.type === 'log') log('[worker] ' + d.m);
@@ -77,7 +86,7 @@ function runInWorker(args) {
       else if (d.type === 'error') { w.terminate(); reject(new Error(d.message)); }
     };
     w.onerror = (e) => { w.terminate(); reject(new Error('worker failed: ' + (e.message || 'could not start'))); };
-    w.postMessage({ zipBytes: args.zipBytes.buffer, steps: args.steps, splats: args.splats, res: args.res }, [args.zipBytes.buffer]);
+    w.postMessage({ zipBytes: args.zipBytes.buffer, steps: args.steps, splats: args.splats, res: args.res, highPerf: args.highPerf }, [args.zipBytes.buffer]);
   });
 }
 
@@ -101,7 +110,8 @@ $('go').onclick = async () => {
     try { if (navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (_) {}
     setStatus('Reading the zip and starting ...');
     const zipBytes = new Uint8Array(await $('zip').files[0].arrayBuffer());
-    const args = { zipBytes, steps, splats, res, onLog: log, onProgress: (p) => onProgress(p, steps) };
+    log(`zip: ${$('zip').files[0].name}, ${($('zip').files[0].size / 1048576).toFixed(1)} MB`);
+    const args = { zipBytes, steps, splats, res, highPerf: $('hp').checked, onLog: log, onProgress: (p) => onProgress(p, steps) };
     const out = useWorker ? await runInWorker(args) : await runTraining(args);
     log(`training finished: ${out.done} steps in ${(out.wallMs / 1000).toFixed(0)} s ` +
         `(Brush's own clock ${(out.brushMs / 1000).toFixed(0)} s; tab hidden for ${hiddenSeconds().toFixed(0)} s)`);

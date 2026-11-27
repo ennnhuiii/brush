@@ -18,13 +18,26 @@ async function writeFile(root, path, bytes) {
   await w.close();
 }
 
-export async function runTraining({ zipBytes, steps, splats, res, onLog, onProgress }) {
+const describe = (a) => { const i = a.info || {}; return `${i.vendor || '?'} / ${i.architecture || '?'} / ${i.device || ''} ${i.description || ''}`.trim(); };
+
+export async function runTraining({ zipBytes, steps, splats, res, onLog, onProgress, highPerf }) {
   let opfs = null, jobName = null;
   try {
     const t0 = performance.now();
     await init();
     const app = new BrushApp();
-    await app.init();
+    if (highPerf) {
+      const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+      if (!adapter) throw new Error('no high-performance GPU adapter available');
+      const limits = {}; for (const k in adapter.limits) limits[k] = adapter.limits[k];
+      const device = await adapter.requestDevice({ requiredFeatures: [...adapter.features], requiredLimits: limits });
+      app.initExisting(adapter, device, device.queue);
+      onLog('Brush is using the high-performance adapter: ' + describe(adapter));
+    } else {
+      await app.init();
+      const a = await navigator.gpu.requestAdapter();
+      onLog('default adapter (probably what Brush uses): ' + (a ? describe(a) : 'none'));
+    }
     onLog(`Brush ready (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
 
     const files = unzipSync(zipBytes);

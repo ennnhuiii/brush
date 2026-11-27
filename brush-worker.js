@@ -1,10 +1,10 @@
 // Same job as pipeline.js, but running off the page's main thread.
-import { runTraining } from './pipeline.js?v=5';
+import { runTraining } from './pipeline.js?v=6';
 self.onmessage = async (ev) => {
-  const { zipBytes, steps, splats, res } = ev.data;
+  const { zipBytes, steps, splats, res, highPerf } = ev.data;
   try {
     const out = await runTraining({
-      zipBytes: new Uint8Array(zipBytes), steps, splats, res,
+      zipBytes: new Uint8Array(zipBytes), steps, splats, res, highPerf,
       onLog: (m) => self.postMessage({ type: 'log', m }),
       onProgress: (p) => self.postMessage({ type: 'progress', ...p }),
     });
