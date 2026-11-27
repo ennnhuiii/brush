@@ -216,6 +216,18 @@ impl BrushSplats {
             raw_opacities: tensor_buffer_js(self.inner.raw_opacities.val())?,
         })
     }
+
+    /// Encode this snapshot as a standard binary `.ply` (the same bytes the
+    /// Brush app writes when you press Export) and return it as a `Uint8Array`.
+    /// Added for the WeLoveMala site so the page can upload the result itself.
+    #[wasm_bindgen(js_name = toPly)]
+    pub async fn to_ply(&self) -> Result<js_sys::Uint8Array, JsValue> {
+        let splats = self.inner.clone();
+        let bytes = brush_serde::splat_to_ply(splats, None)
+            .await
+            .map_err(|e| js_err_str(&format!("{e:#}")))?;
+        Ok(js_sys::Uint8Array::from(bytes.as_slice()))
+    }
 }
 
 /// Owns the Brush runtime state (wgpu device, panic hook, etc.). Holds nothing

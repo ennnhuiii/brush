@@ -1,0 +1,46 @@
+name: Build brush-js for the WeLoveMala site
+
+# Run by hand: Actions tab > "Build brush-js for the WeLoveMala site" > Run workflow.
+# Result: an artifact called brush-js-web with the .js and .wasm files the site loads.
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "brush-wasm-site"
+
+      - name: Install wasm-pack
+        uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: latest
+
+      # --target web gives a plain ES module (init() + classes), no bundler needed.
+      - name: Build brush-js (release)
+        run: wasm-pack build apps/brush-js --release --target web --out-dir pkg
+
+      - name: Show what was built
+        run: ls -la apps/brush-js/pkg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: brush-js-web
+          path: |
+            apps/brush-js/pkg/brush_js.js
+            apps/brush-js/pkg/brush_js_bg.wasm
+            apps/brush-js/pkg/brush_js.d.ts
+            apps/brush-js/pkg/brush_js_bg.wasm.d.ts
+          if-no-files-found: error
